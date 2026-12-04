@@ -5,9 +5,12 @@ from servidor import ServidorSensores
 
 if __name__ == "__main__":
     central = CentralMonitoramento()
-
     servidor = ServidorSensores(central)
     servidor.iniciar()
+    central.iniciar_simulacao_ficticia()
 
-    janela = JanelaPrincipal(central, servidor)
-    janela.iniciar()
+    try:
+        janela = JanelaPrincipal(central, servidor)
+        janela.iniciar()
+    finally:
+        central.parar_simulacao_ficticia()

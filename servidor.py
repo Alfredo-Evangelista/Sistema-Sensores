@@ -22,21 +22,18 @@ class ServidorSensores:
 
                 try:
                     tamanho = int(self.headers.get("Content-Length", 0))
-
                     if tamanho <= 0 or tamanho > 4096:
                         self.send_error(400, "Tamanho de requisicao invalido")
                         return
 
                     corpo = self.rfile.read(tamanho)
                     dados = json.loads(corpo.decode("utf-8"))
-
                     if not isinstance(dados, dict):
                         raise ValueError("JSON invalido")
 
                     temperatura = dados["temperatura"]
                     umidade = dados["umidade"]
                     movimento = dados["movimento"]
-
                     if (
                         isinstance(temperatura, bool)
                         or not isinstance(temperatura, (int, float))
@@ -49,7 +46,11 @@ class ServidorSensores:
                     central.receber_leituras(dados)
                     resposta = {
                         "status": "sucesso",
-                        "mensagem": "Leituras recebidas"
+                        "mensagem": "Leituras recebidas",
+                        "leds": central.obter_status_leds(),
+                        "intervalo_coleta_sala1": (
+                            central.intervalo_coleta_sala1_segundos
+                        )
                     }
                     self.enviar_resposta(200, resposta)
                 except (KeyError, ValueError, json.JSONDecodeError) as erro:
@@ -69,6 +70,7 @@ class ServidorSensores:
                 self.send_response(codigo)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(resposta)))
+                self.send_header("Connection", "close")
                 self.end_headers()
                 self.wfile.write(resposta)
 
@@ -91,5 +93,4 @@ class ServidorSensores:
             self.servidor.shutdown()
             self.servidor.server_close()
             self.servidor = None
-
             print("Servidor encerrado.")

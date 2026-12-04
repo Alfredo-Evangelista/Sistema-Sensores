@@ -3,12 +3,9 @@ from sensores.sensor import Sensor
 
 
 class SensorUmidade(Sensor):
-    CHANCE_ANOMALIA = 0.05
+    def __init__(self, sensor_id, nome, local, unidade, minimo, maximo, faixa_geracao=(10, 95)):
+        super().__init__(sensor_id, nome, local, unidade, minimo, maximo)
+        self.faixa_geracao = faixa_geracao
 
     def ler(self):
-        if random.random() < self.CHANCE_ANOMALIA:
-            return random.choice([
-                random.uniform(10, 29),
-                random.uniform(71, 95)
-            ])
-        return random.uniform(40, 65)
+        return round(random.uniform(*self.faixa_geracao), 2)

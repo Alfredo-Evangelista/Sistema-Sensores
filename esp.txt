@@ -1,0 +1,410 @@
+#include <ESP8266WiFi.h>
+#include <ESP8266HTTPClient.h>
+#include <WiFiClient.h>
+#include <DHT11.h>
+
+// Wi-Fi
+const char* ssid = "wrlss25";
+const char* senha = "Capacete25";
+
+// Servidor Python
+const char* servidorURL = "http://192.168.0.132:5000/leituras";
+
+// Sensores
+DHT11 dht11(4);
+
+const int pinoSensor = 5;
+
+// LEDs da Sala 1
+const int ledTempSala1 = 0;   // D3
+const int ledUmidSala1 = 2;   // D4
+const int ledMovSala1 = 14;   // D5
+
+// LEDs da Sala 2
+const int ledTempSala2 = 12;  // D6
+const int ledUmidSala2 = 13;  // D7
+const int ledMovSala2 = 15;   // D8
+
+// Intervalo de coleta
+unsigned long intervaloColeta = 8000;
+unsigned long ultimaColeta = 0;
+
+// Contador de eventos de movimento
+volatile unsigned long eventosMovimento = 0;
+
+
+// Detecta movimento pela interrupção
+void ICACHE_RAM_ATTR detectarMovimento() {
+  eventosMovimento++;
+}
+
+
+// Inicializa os LEDs
+void iniciarLeds() {
+  const int leds[] = {
+    ledTempSala1,
+    ledUmidSala1,
+    ledMovSala1,
+    ledTempSala2,
+    ledUmidSala2,
+    ledMovSala2
+  };
+
+  for (int i = 0; i < 6; i++) {
+    pinMode(leds[i], OUTPUT);
+    digitalWrite(leds[i], LOW);
+  }
+}
+
+
+// Interpreta o estado de um LED no JSON
+bool lerEstadoLed(
+  const String& json,
+  const char* sala,
+  const char* sensor,
+  bool& estado
+) {
+  int inicioLeds = json.indexOf("\"leds\"");
+
+  if (inicioLeds < 0) {
+    return false;
+  }
+
+  int inicioSala = json.indexOf(
+    String("\"") + sala + "\"",
+    inicioLeds
+  );
+
+  if (inicioSala < 0) {
+    return false;
+  }
+
+  int inicioObjeto = json.indexOf('{', inicioSala);
+
+  if (inicioObjeto < 0) {
+    return false;
+  }
+
+  int fimObjeto = json.indexOf('}', inicioObjeto);
+
+  if (fimObjeto < 0) {
+    return false;
+  }
+
+  String objeto = json.substring(
+    inicioObjeto,
+    fimObjeto + 1
+  );
+
+  int posicaoSensor = objeto.indexOf(
+    String("\"") + sensor + "\""
+  );
+
+  if (posicaoSensor < 0) {
+    return false;
+  }
+
+  int doisPontos = objeto.indexOf(':', posicaoSensor);
+
+  if (doisPontos < 0) {
+    return false;
+  }
+
+  String valor = objeto.substring(doisPontos + 1);
+  valor.trim();
+
+  if (valor.startsWith("true")) {
+    estado = true;
+    return true;
+  }
+
+  if (valor.startsWith("false")) {
+    estado = false;
+    return true;
+  }
+
+  return false;
+}
+
+
+// Atualiza os seis LEDs
+bool atualizarLeds(const String& json) {
+  bool temp1, umid1, mov1;
+  bool temp2, umid2, mov2;
+
+  bool valido =
+    lerEstadoLed(json, "sala1", "temperatura", temp1) &&
+    lerEstadoLed(json, "sala1", "umidade", umid1) &&
+    lerEstadoLed(json, "sala1", "movimento", mov1) &&
+    lerEstadoLed(json, "sala2", "temperatura", temp2) &&
+    lerEstadoLed(json, "sala2", "umidade", umid2) &&
+    lerEstadoLed(json, "sala2", "movimento", mov2);
+
+  if (!valido) {
+    Serial.println("Erro ao interpretar estados dos LEDs.");
+    return false;
+  }
+
+  digitalWrite(ledTempSala1, temp1 ? HIGH : LOW);
+  digitalWrite(ledUmidSala1, umid1 ? HIGH : LOW);
+  digitalWrite(ledMovSala1, mov1 ? HIGH : LOW);
+
+  digitalWrite(ledTempSala2, temp2 ? HIGH : LOW);
+  digitalWrite(ledUmidSala2, umid2 ? HIGH : LOW);
+  digitalWrite(ledMovSala2, mov2 ? HIGH : LOW);
+
+  Serial.println("\n--- Estados dos LEDs ---");
+
+  Serial.printf(
+    "Sala 1 - Temperatura: %s\n",
+    temp1 ? "ACESO" : "APAGADO"
+  );
+
+  Serial.printf(
+    "Sala 1 - Umidade: %s\n",
+    umid1 ? "ACESO" : "APAGADO"
+  );
+
+  Serial.printf(
+    "Sala 1 - Movimento: %s\n",
+    mov1 ? "ACESO" : "APAGADO"
+  );
+
+  Serial.printf(
+    "Sala 2 - Temperatura: %s\n",
+    temp2 ? "ACESO" : "APAGADO"
+  );
+
+  Serial.printf(
+    "Sala 2 - Umidade: %s\n",
+    umid2 ? "ACESO" : "APAGADO"
+  );
+
+  Serial.printf(
+    "Sala 2 - Movimento: %s\n",
+    mov2 ? "ACESO" : "APAGADO"
+  );
+
+  return true;
+}
+
+
+// Lê o intervalo de coleta enviado pelo servidor
+bool lerIntervaloColeta(
+  const String& json,
+  unsigned long& intervaloSegundos
+) {
+  int posicao = json.indexOf("\"intervalo_coleta_sala1\"");
+
+  if (posicao < 0) {
+    return false;
+  }
+
+  int doisPontos = json.indexOf(':', posicao);
+
+  if (doisPontos < 0) {
+    return false;
+  }
+
+  String valor = json.substring(doisPontos + 1);
+  valor.trim();
+
+  long segundos = valor.toInt();
+
+  if (segundos <= 0) {
+    return false;
+  }
+
+  intervaloSegundos = (unsigned long)segundos;
+  return true;
+}
+
+
+// Envia os dados para o servidor Python
+bool enviarDados(
+  float temperatura,
+  float umidade,
+  bool movimento
+) {
+  if (WiFi.status() != WL_CONNECTED) {
+    Serial.println("Wi-Fi desconectado.");
+    return false;
+  }
+
+  WiFiClient cliente;
+  HTTPClient http;
+
+  if (!http.begin(cliente, servidorURL)) {
+    Serial.println("Falha ao iniciar conexao HTTP.");
+    return false;
+  }
+
+  http.addHeader("Content-Type", "application/json");
+
+  String json = "{";
+  json += "\"temperatura\":" + String(temperatura, 1) + ",";
+  json += "\"umidade\":" + String(umidade, 1) + ",";
+  json += "\"movimento\":";
+  json += movimento ? "true" : "false";
+  json += "}";
+
+  Serial.println("\nEnviando dados:");
+  Serial.println(json);
+
+  int codigoHTTP = http.POST(json);
+
+  bool sucesso = false;
+
+  if (codigoHTTP > 0) {
+    Serial.printf(
+      "Resposta do servidor: %d\n",
+      codigoHTTP
+    );
+
+    String resposta = http.getString();
+
+    Serial.println("Resposta recebida:");
+    Serial.println(resposta);
+
+    if (codigoHTTP == 200) {
+      bool ledsAtualizados = atualizarLeds(resposta);
+      unsigned long novoIntervalo;
+
+      bool intervaloValido = lerIntervaloColeta(
+        resposta,
+        novoIntervalo
+      );
+
+      if (intervaloValido) {
+        intervaloColeta = novoIntervalo * 1000UL;
+
+        Serial.print("Novo intervalo da Sala 1: ");
+        Serial.print(novoIntervalo);
+        Serial.println(" segundos.");
+      } else {
+        Serial.println("Erro ao receber intervalo de coleta.");
+      }
+
+      sucesso = ledsAtualizados && intervaloValido;
+    }
+  } else {
+    Serial.printf(
+      "Erro HTTP: %s\n",
+      http.errorToString(codigoHTTP).c_str()
+    );
+  }
+
+  http.end();
+
+  return sucesso;
+}
+
+
+// Conecta ao Wi-Fi
+void conectarWiFi() {
+  Serial.print("Conectando ao Wi-Fi");
+
+  WiFi.begin(ssid, senha);
+
+  while (WiFi.status() != WL_CONNECTED) {
+    delay(500);
+    Serial.print(".");
+  }
+
+  Serial.println();
+  Serial.println("Wi-Fi conectado!");
+
+  Serial.print("IP do ESP: ");
+  Serial.println(WiFi.localIP());
+}
+
+
+// Configuração inicial
+void setup() {
+  Serial.begin(9600);
+
+  iniciarLeds();
+
+  pinMode(pinoSensor, INPUT);
+
+  attachInterrupt(
+    digitalPinToInterrupt(pinoSensor),
+    detectarMovimento,
+    FALLING
+  );
+
+  conectarWiFi();
+
+  Serial.println("SenseTrack iniciado!");
+}
+
+
+// Execução contínua
+void loop() {
+  if (WiFi.status() != WL_CONNECTED) {
+    conectarWiFi();
+  }
+
+  unsigned long agora = millis();
+
+  if (agora - ultimaColeta >= intervaloColeta) {
+    ultimaColeta = agora;
+
+    Serial.println("\n--- Nova coleta ---");
+
+    int temperatura = dht11.readTemperature();
+    int umidade = dht11.readHumidity();
+
+    // Captura os eventos de movimento
+    noInterrupts();
+    unsigned long movimentosPendentes = eventosMovimento;
+    interrupts();
+
+    bool movimento = movimentosPendentes > 0;
+
+    Serial.print("Temperatura: ");
+    Serial.println(temperatura);
+
+    Serial.print("Umidade: ");
+    Serial.println(umidade);
+
+    Serial.print("Movimento: ");
+    Serial.println(
+      movimento ? "DETECTADO" : "NAO DETECTADO"
+    );
+
+    // Verifica se a leitura do DHT11 é válida
+    if (
+      temperatura < 0 || temperatura > 100 ||
+      umidade < 0 || umidade > 100
+    ) {
+      Serial.println("Erro na leitura do DHT11.");
+    } else {
+      bool enviado = enviarDados(
+        temperatura,
+        umidade,
+        movimento
+      );
+
+      // Remove somente os eventos que foram enviados
+      // e cuja resposta foi interpretada corretamente.
+      if (enviado && movimentosPendentes > 0) {
+        noInterrupts();
+
+        if (eventosMovimento >= movimentosPendentes) {
+          eventosMovimento -= movimentosPendentes;
+        } else {
+          eventosMovimento = 0;
+        }
+
+        interrupts();
+      }
+
+      if (enviado) {
+        Serial.println("Dados enviados com sucesso.");
+      } else {
+        Serial.println("Falha no envio dos dados.");
+      }
+    }
+  }
+}

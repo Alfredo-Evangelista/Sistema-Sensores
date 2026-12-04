@@ -19,6 +19,9 @@ class Sensor(ABC):
         raise NotImplementedError
 
     def coletar(self):
+        if not self.ativo:
+            raise SensorInativoError(f"O sensor {self.nome} está desativado.")
+
         valor = self.ler()
 
         if not isinstance(valor, bool):

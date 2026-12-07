@@ -1,6 +1,7 @@
 import tkinter
 from tkinter import messagebox
 from datetime import datetime
+from excecoes import ErroConfiguracao, ErroPersistencia
 
 
 class ConfiguracoesView(tkinter.Frame):
@@ -301,12 +302,12 @@ class ConfiguracoesView(tkinter.Frame):
                 "Configurações salvas com sucesso!"
             )
 
-        except ValueError as erro:
+        except (ValueError, ErroConfiguracao) as erro:
             messagebox.showerror(
                 "Erro nas configurações",
                 str(erro)
             )
-        except OSError as erro:
+        except (OSError, ErroPersistencia) as erro:
             messagebox.showerror(
                 "Erro ao salvar",
                 f"Não foi possível salvar as configurações:\n{erro}"

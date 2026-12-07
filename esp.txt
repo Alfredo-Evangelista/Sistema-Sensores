@@ -4,11 +4,11 @@
 #include <DHT11.h>
 
 // Wi-Fi
-const char* ssid = "wrlss25";
-const char* senha = "Capacete25";
+const char* ssid = "Nome_Rede";
+const char* senha = "Senha_Rede";
 
 // Servidor Python
-const char* servidorURL = "http://192.168.0.132:5000/leituras";
+const char* servidorURL = "http://SEU_IP_DE_REDE/leituras";
 
 // Sensores
 DHT11 dht11(4);

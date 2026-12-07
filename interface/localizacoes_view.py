@@ -1,4 +1,6 @@
 import tkinter
+from datetime import datetime, timedelta
+
 from .componentes import (
     criar_titulo,
     COR_FUNDO,
@@ -71,17 +73,59 @@ class LocalizacoesView(tkinter.Frame):
 
         self.atualizar()
 
+    def sensor_online(self, sensor, intervalo):
+        if not sensor.get("ativo", True):
+            return False
+
+        leitura = sensor.get("ultima_leitura")
+
+        if leitura is None:
+            return False
+
+        timestamp = leitura.get("timestamp")
+
+        if timestamp is None:
+            return False
+
+        if isinstance(timestamp, str):
+            try:
+                timestamp = datetime.fromisoformat(timestamp)
+            except ValueError:
+                return False
+
+        if not isinstance(timestamp, datetime):
+            return False
+
+        tolerancia = max(intervalo * 2, 15)
+
+        tempo_decorrido = datetime.now() - timestamp
+
+        return tempo_decorrido <= timedelta(seconds=tolerancia)
+
     def atualizar(self):
+        sensores_sala1 = self.central.obter_dados_sensores()
+        sensores_sala2 = self.central.obter_dados_sensores_ficticios()
+
+        intervalo_sala1 = (
+            self.central.intervalo_coleta_sala1_segundos
+        )
+
+        intervalo_sala2 = (
+            self.central.intervalo_coleta_sala2_segundos
+        )
+
         salas = {
             "Sala 1": {
-                "sensores": self.central.obter_dados_sensores(),
+                "sensores": sensores_sala1,
+                "intervalo": intervalo_sala1,
                 "grupos": [
                     ["SALA-T", "SALA-U"],
                     ["SALA-M"]
                 ]
             },
             "Sala 2": {
-                "sensores": self.central.obter_dados_sensores_ficticios(),
+                "sensores": sensores_sala2,
+                "intervalo": intervalo_sala2,
                 "grupos": [
                     ["SALA2-T"],
                     ["SALA2-U"],
@@ -92,6 +136,7 @@ class LocalizacoesView(tkinter.Frame):
 
         for nome, dados in salas.items():
             sensores = dados["sensores"]
+            intervalo = dados["intervalo"]
             grupos = dados["grupos"]
 
             ativos = 0
@@ -102,14 +147,24 @@ class LocalizacoesView(tkinter.Frame):
                     if sensor["id"] in grupo
                 ]
 
-                if sensores_grupo and all(
-                    sensor["ativo"] for sensor in sensores_grupo
+                if len(sensores_grupo) != len(grupo):
+                    continue
+
+                if all(
+                    self.sensor_online(sensor, intervalo)
+                    for sensor in sensores_grupo
                 ):
                     ativos += 1
 
             total = len(grupos)
 
+            cor = (
+                COR_VERDE
+                if ativos == total
+                else COR_VERMELHO
+            )
+
             self.labels[nome].config(
                 text=f"● {ativos}/{total} sensores ativos",
-                fg=COR_VERDE if ativos == total else COR_VERMELHO
+                fg=cor
             )

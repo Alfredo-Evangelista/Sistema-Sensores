@@ -1,6 +1,9 @@
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
+import traceback
+
+from excecoes import ErroDadosRequisicao, ErroSenseTrack
 
 
 class ServidorSensores:
@@ -53,17 +56,36 @@ class ServidorSensores:
                         )
                     }
                     self.enviar_resposta(200, resposta)
-                except (KeyError, ValueError, json.JSONDecodeError) as erro:
+                except (
+                    ErroDadosRequisicao,
+                    ErroSenseTrack,
+                    KeyError,
+                    ValueError,
+                    UnicodeDecodeError,
+                    json.JSONDecodeError
+                ) as erro:
                     self.enviar_resposta(400, {
                         "status": "erro",
                         "mensagem": str(erro)
                     })
-                except Exception as erro:
-                    print(f"Erro ao processar leitura: {erro}")
+                except (OSError, ConnectionError) as erro:
+                    print(f"ERRO DE COMUNICAÇÃO ao processar leitura: {erro}")
                     self.enviar_resposta(500, {
                         "status": "erro",
-                        "mensagem": "Erro interno do servidor"
+                        "mensagem": "Falha de comunicação ao processar a leitura."
                     })
+                except Exception as erro:
+                    # Última barreira: não é silenciosa; registra traceback para diagnóstico.
+                    print(f"ERRO INESPERADO no servidor: {erro}")
+                    traceback.print_exc()
+                    self.enviar_resposta(500, {
+                        "status": "erro",
+                        "mensagem": "Erro interno do servidor. Consulte o log."
+                    })
+                else:
+                    print("Requisição de leitura processada sem erros.")
+                finally:
+                    print("[ESP8266] Finalizado o processamento da requisição.")
 
             def enviar_resposta(self, codigo, dados):
                 resposta = json.dumps(dados).encode("utf-8")

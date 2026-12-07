@@ -14,3 +14,4 @@ if __name__ == "__main__":
         janela.iniciar()
     finally:
         central.parar_simulacao_ficticia()
+    
